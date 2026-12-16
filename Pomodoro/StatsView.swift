@@ -12,6 +12,7 @@ struct StatsView: View {
     @State private var historyFailed = false
     @State private var authorized = false
     @State private var accessError: String?
+    @State private var reportID = UUID()
 
     private var day: DateInterval {
         Calendar.current.dateInterval(of: .day, for: date)!
@@ -26,9 +27,9 @@ struct StatsView: View {
         var filter = DeviceActivityFilter(segment: .daily(during: day), devices: .init([.iPhone]))
         configure(&filter)
         return ChartRow(hours: hours) {
-            label()
+            label().id(reportID)
         } bars: {
-            DeviceActivityReport(kind.context, filter: filter)
+            DeviceActivityReport(kind.context, filter: filter).id(reportID)
         }
     }
 
@@ -93,18 +94,31 @@ struct StatsView: View {
             }
             .navigationTitle("Stats")
             .onChange(of: date) { loadSessions() }
+            .refreshable {
+                await reloadStats()
+            }
             .task(id: phase) {
                 guard phase == .active else { return }
-                loadSessions()
-                guard hasSelection else { return }
-                do {
-                    try await AuthorizationCenter.shared.requestAuthorization(for: .individual)
-                    authorized = true
-                } catch {
-                    authorized = false
-                    accessError = error.localizedDescription
-                }
+                await reloadStats()
             }
+        }
+    }
+
+    @MainActor
+    private func reloadStats() async {
+        loadSessions()
+        guard hasSelection else { return }
+        do {
+            try await AuthorizationCenter.shared.requestAuthorization(for: .individual)
+            guard !Task.isCancelled else { return }
+            // Recreate both the token labels and reports if their helper disconnected.
+            reportID = UUID()
+            authorized = true
+            accessError = nil
+        } catch {
+            guard !Task.isCancelled else { return }
+            authorized = false
+            accessError = error.localizedDescription
         }
     }
 
